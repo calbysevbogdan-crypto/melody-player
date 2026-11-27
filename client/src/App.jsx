@@ -51,7 +51,7 @@ export default function App() {
   const [moodLoading, setMoodLoading] = useState(false);
   const [myWaveTracks, setMyWaveTracks] = useState([]);
   const [myWaveLoading, setMyWaveLoading] = useState(false);
-  const [playHistory, setPlayHistory] = useState([]);
+  const [hoveredTrack, setHoveredTrack] = useState(null);
 
   const audioRef = useRef(null);
   const queueRef = useRef([]);
