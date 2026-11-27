@@ -288,4 +288,37 @@ app.get('/api/jamendo/charts', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Free To Use proxy (royalty-free, no API key)
+function mapFreeToUse(t) {
+  const artist = (t.artists && t.artists.length && t.artists[0][1]) ? t.artists[0][1].name : 'Unknown';
+  const cover = t.thumbnails ? (t.thumbnails.lg || t.thumbnails.md || t.thumbnails.sm) : null;
+  return {
+    id: `ftu_${t.id}`,
+    title: t.title,
+    artist,
+    album: t.genre || '',
+    duration: t.duration || 0,
+    cover,
+    url: t.files && t.files.mp3 ? t.files.mp3 : null,
+    source: 'freetouse',
+    liked: false
+  };
+}
+app.get('/api/freetouse/search', async (req, res) => {
+  const q = req.query.q || '';
+  if (!q) return res.json([]);
+  try {
+    const r = await fetch(`http://api.freetouse.com/v3/music/tracks/search?q=${encodeURIComponent(q)}&limit=25`);
+    const data = await r.json();
+    res.json((data.data || []).map(mapFreeToUse).filter(t => t.url));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/freetouse/charts', async (req, res) => {
+  try {
+    const r = await fetch('http://api.freetouse.com/v3/music/tracks/all?limit=40');
+    const data = await r.json();
+    res.json((data.data || []).map(mapFreeToUse).filter(t => t.url));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));

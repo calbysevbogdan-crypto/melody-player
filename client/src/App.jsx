@@ -55,8 +55,8 @@ export default function App() {
   const [bgColor, setBgColor] = useState('#121212');
   const [vinylSpin, setVinylSpin] = useState(true);
   const [hoveredTrack, setHoveredTrack] = useState(null);
-  const [jamendoTracks, setJamendoTracks] = useState([]);
-  const [jamendoLoading, setJamendoLoading] = useState(false);
+  const [freetouseTracks, setFreetouseTracks] = useState([]);
+  const [freetouseLoading, setFreetouseLoading] = useState(false);
   const [mainstreamTracks, setMainstreamTracks] = useState([]);
   const [mainstreamLoading, setMainstreamLoading] = useState(false);
   const canvasRef = useRef(null);
@@ -381,6 +381,17 @@ export default function App() {
           });
         }
       } catch {}
+      // Free To Use (royalty-free full tracks)
+      try {
+        const r = await fetch(`${API}/api/freetouse/search?q=${encodeURIComponent(q)}`);
+        if (r.ok) {
+          const ftu = await r.json();
+          setSearchResults(prev => {
+            const ids = new Set(prev.map(t => t.id));
+            return [...prev, ...ftu.filter(t => !ids.has(t.id))];
+          });
+        }
+      } catch {}
     } catch {}
     setWorldLoading(false);
   }
@@ -428,6 +439,19 @@ export default function App() {
 
   useEffect(() => {
     if (view === 'home' && jamendoTracks.length === 0) loadJamendo();
+  }, [view]);
+
+  async function loadFreetouse() {
+    setFreetouseLoading(true);
+    try {
+      const r = await fetch(`${API}/api/freetouse/charts`);
+      if (r.ok) setFreetouseTracks(await r.json());
+    } catch { setFreetouseTracks([]); }
+    setFreetouseLoading(false);
+  }
+
+  useEffect(() => {
+    if (view === 'home' && freetouseTracks.length === 0) loadFreetouse();
   }, [view]);
 
   async function loadCharts(genreId) {
@@ -642,6 +666,34 @@ export default function App() {
                       </div>
                       <div className="card-title">{t.title}</div>
                       <div className="card-artist">{t.artist} · CC</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="section">
+              <h2>Библиотека Free To Use (полные треки)</h2>
+              {freetouseLoading ? (
+                <div className="card-grid">
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className="track-card">
+                      <div className="card-cover skeleton skeleton-cover" />
+                      <div className="skeleton skeleton-text" style={{ marginTop: 8 }} />
+                      <div className="skeleton skeleton-text short" style={{ marginTop: 6 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="card-grid">
+                  {freetouseTracks.map(t => (
+                    <div key={t.id} className="track-card" onClick={() => playTrack(t, freetouseTracks)}
+                      onMouseEnter={() => setHoveredTrack(t.id)} onMouseLeave={() => setHoveredTrack(null)}>
+                      <div className="card-cover">
+                        {t.cover ? <img src={t.cover} alt="" /> : <div className="cover-ph">🎵</div>}
+                        {hoveredTrack === t.id && <button className="card-play"><Play size={18} fill="currentColor" /></button>}
+                      </div>
+                      <div className="card-title">{t.title}</div>
+                      <div className="card-artist">{t.artist} · FTU</div>
                     </div>
                   ))}
                 </div>
