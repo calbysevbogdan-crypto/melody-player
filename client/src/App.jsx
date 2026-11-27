@@ -51,7 +51,14 @@ export default function App() {
   const [moodLoading, setMoodLoading] = useState(false);
   const [myWaveTracks, setMyWaveTracks] = useState([]);
   const [myWaveLoading, setMyWaveLoading] = useState(false);
-  const [hoveredTrack, setHoveredTrack] = useState(null);
+  const [expandedPlayer, setExpandedPlayer] = useState(false);
+  const [bgColor, setBgColor] = useState('#121212');
+  const [vinylSpin, setVinylSpin] = useState(true);
+  const canvasRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const analyserRef = useRef(null);
+  const sourceRef = useRef(null);
+  const rafRef = useRef(null);
 
   const audioRef = useRef(null);
   const queueRef = useRef([]);
@@ -76,6 +83,106 @@ export default function App() {
       if (r.ok) setPlaylists(await r.json());
     } catch {}
   }, []);
+
+  useEffect(() => { fetchTracks(); fetchPlaylists(); }, [fetchTracks, fetchPlaylists]);
+
+  useEffect(() => {
+    if (!current || !current.cover) { setBgColor('#121212'); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 50; canvas.height = 50;
+        ctx.drawImage(img, 0, 0, 50, 50);
+        const data = ctx.getImageData(0, 0, 50, 50).data;
+        let r=0,g=0,b=0,count=0;
+        for (let i=0;i<data.length;i+=4) { r+=data[i]; g+=data[i+1]; b+=data[i+2]; count++; }
+        setBgColor(`rgb(${Math.round(r/count)},${Math.round(g/count)},${Math.round(b/count)})`);
+      } catch { setBgColor('#121212'); }
+    };
+    img.onerror = () => setBgColor('#121212');
+    img.src = current.cover;
+  }, [current]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const setup = () => {
+      if (audioCtxRef.current) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        const source = ctx.createMediaElementSource(a);
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+        sourceRef.current = source;
+      } catch (e) { /* ignore */ }
+    };
+    a.addEventListener('play', setup);
+    return () => a.removeEventListener('play', setup);
+  }, []);
+
+  useEffect(() => {
+    if (!expandedPlayer) { if (rafRef.current) cancelAnimationFrame(rafRef.current); return; }
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const analyser = analyserRef.current;
+    const draw = () => {
+      rafRef.current = requestAnimationFrame(draw);
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      if (!analyser) {
+        // draw idle bars
+        const bars = 40;
+        const bw = w / bars;
+        for (let i=0;i<bars;i++) {
+          const bh = 4 + Math.sin(Date.now()/300 + i*0.5)*3;
+          ctx.fillStyle = 'rgba(29,185,84,0.4)';
+          ctx.fillRect(i*bw+2, (h-bh)/2, bw-4, bh);
+        }
+        return;
+      }
+      const data = new Uint8Array(analyser.frequencyBinCount);
+      analyser.getByteFrequencyData(data);
+      const bars = data.length;
+      const bw = w / bars;
+      for (let i=0;i<bars;i++) {
+        const bh = (data[i]/255)*h*0.9;
+        const grad = ctx.createLinearGradient(0, h, 0, h-bh);
+        grad.addColorStop(0, '#1db954');
+        grad.addColorStop(1, '#1ed760');
+        ctx.fillStyle = grad;
+        ctx.fillRect(i*bw+1, h-bh, bw-2, bh);
+      }
+    };
+    draw();
+    return () => { if (rafRef.current) cancelAnimationFrame(rafRef.current); };
+  }, [expandedPlayer]);
+  useEffect(() => {
+    if (!current || !current.cover) { setBgColor('#121212'); return; }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 50; canvas.height = 50;
+        ctx.drawImage(img, 0, 0, 50, 50);
+        const data = ctx.getImageData(0, 0, 50, 50).data;
+        let r=0,g=0,b=0,count=0;
+        for (let i=0;i<data.length;i+=4) { r+=data[i]; g+=data[i+1]; b+=data[i+2]; count++; }
+        setBgColor(`rgb(${Math.round(r/count)},${Math.round(g/count)},${Math.round(b/count)})`);
+      } catch { setBgColor('#121212'); }
+    };
+    img.onerror = () => setBgColor('#121212');
+    img.src = current.cover;
+  }, [current]);
 
   useEffect(() => {
     const onKey = (e) => {
@@ -335,7 +442,7 @@ export default function App() {
   else if (view === 'playlist') { displayTracks = playlistTracks; title = activePl ? activePl.name : 'Плейлист'; }
 
   return (
-    <div className="app">
+    <div className="app" style={{ '--bg-color': bgColor }}>
       <audio ref={audioRef} />
       <aside className="sidebar">
         <div className="logo"><Music2 size={24} /> Melody</div>
@@ -402,7 +509,17 @@ export default function App() {
             </section>
             <section className="section">
               <h2>{GENRES.find(g => g.id === activeGenre)?.name || 'Чарты'}</h2>
-              {worldLoading ? <div className="loading">Загрузка...</div> :
+                {worldLoading ? (
+                  <div className="card-grid">
+                    {Array.from({ length: 8 }).map((_, i) => (
+                      <div key={i} className="track-card">
+                        <div className="card-cover skeleton skeleton-cover" />
+                        <div className="skeleton skeleton-text" style={{ marginTop: 8 }} />
+                        <div className="skeleton skeleton-text short" style={{ marginTop: 6 }} />
+                      </div>
+                    ))}
+                  </div>
+                ) : (
                 <div className="card-grid">
                   {worldTracks.map(t => (
                     <div key={t.id} className="track-card" onClick={() => playTrack(t, worldTracks)}
@@ -415,7 +532,7 @@ export default function App() {
                       <div className="card-artist">{t.artist}</div>
                     </div>
                   ))}
-                </div>}
+                </div>)}
             </section>
             <section className="section">
               <h2>Популярные артисты</h2>
@@ -552,7 +669,7 @@ export default function App() {
       </main>
 
       <footer className="player">
-        <div className="player-left">
+        <div className="player-left" style={{ cursor: 'pointer' }} onClick={() => current && setExpandedPlayer(true)}>
           {current ? (
             <>
               <div className="player-cover">
@@ -593,6 +710,30 @@ export default function App() {
         <button className={view === 'mood' ? 'active' : ''} onClick={() => setView('mood')}><Heart size={20} /><span>Настр.</span></button>
         <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}><Library size={20} /><span>Библ.</span></button>
       </nav>
+      {expandedPlayer && current && (
+        <div className="now-playing-overlay">
+          <button className="np-close" onClick={() => setExpandedPlayer(false)}>✕</button>
+          <canvas ref={canvasRef} className="visualizer" width={600} height={120} style={{ maxWidth: '90vw' }} />
+          <img src={current.cover || ''} alt="" className={`np-cover ${vinylSpin && playing ? 'spinning' : ''}`} />
+          <div className="np-title">{current.title}</div>
+          <div className="np-artist">{current.artist}</div>
+          <div className="np-controls">
+            <button onClick={() => setShuffle(s => !s)} className={shuffle ? 'active' : ''}><Shuffle size={22} /></button>
+            <button onClick={prevTrack}><SkipBack size={28} /></button>
+            <button className="np-play" onClick={() => setPlaying(p => !p)}>{playing ? <Pause size={24} /> : <Play size={24} />}</button>
+            <button onClick={nextTrack}><SkipForward size={28} /></button>
+            <button onClick={() => setRepeat(r => (r+1)%3)} className={repeat ? 'active' : ''}>{repeat === 2 ? <Repeat1 size={22} /> : <Repeat size={22} />}</button>
+          </div>
+          <div className="np-progress">
+            <span>{formatTime(progress)}</span>
+            <input type="range" min="0" max={duration || 0} step="0.1" value={progress} onChange={e => { audioRef.current.currentTime = parseFloat(e.target.value); setProgress(parseFloat(e.target.value)); }} />
+            <span>{formatTime(duration)}</span>
+          </div>
+          <label style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 8, color: '#b3b3b3', fontSize: 13, cursor: 'pointer' }}>
+            <input type="checkbox" checked={vinylSpin} onChange={e => setVinylSpin(e.target.checked)} /> Вращение обложки
+          </label>
+        </div>
+      )}
     </div>
   );
 }
