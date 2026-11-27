@@ -113,7 +113,10 @@ export default function App() {
     const a = audioRef.current;
     if (!a) return;
     const setup = () => {
-      if (audioCtxRef.current) return;
+      if (audioCtxRef.current) {
+        if (audioCtxRef.current.state === 'suspended') audioCtxRef.current.resume();
+        return;
+      }
       try {
         const ctx = new (window.AudioContext || window.webkitAudioContext)();
         const analyser = ctx.createAnalyser();
@@ -124,6 +127,7 @@ export default function App() {
         audioCtxRef.current = ctx;
         analyserRef.current = analyser;
         sourceRef.current = source;
+        if (ctx.state === 'suspended') ctx.resume();
       } catch (e) { /* ignore */ }
     };
     a.addEventListener('play', setup);
@@ -470,7 +474,7 @@ export default function App() {
 
   return (
     <div className="app" style={{ '--bg-color': bgColor }}>
-      <audio ref={audioRef} />
+      <audio ref={audioRef} crossOrigin="anonymous" />
       <aside className="sidebar">
         <div className="logo"><Music2 size={24} /> Melody</div>
         <nav>
