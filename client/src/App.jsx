@@ -57,6 +57,8 @@ export default function App() {
   const [hoveredTrack, setHoveredTrack] = useState(null);
   const [jamendoTracks, setJamendoTracks] = useState([]);
   const [jamendoLoading, setJamendoLoading] = useState(false);
+  const [mainstreamTracks, setMainstreamTracks] = useState([]);
+  const [mainstreamLoading, setMainstreamLoading] = useState(false);
   const canvasRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
