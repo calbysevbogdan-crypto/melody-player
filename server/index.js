@@ -205,4 +205,45 @@ app.get('/api/world/genre/:name', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Deezer proxy (mainstream previews)
+app.get('/api/deezer/search', async (req, res) => {
+  const q = req.query.q || '';
+  if (!q) return res.json([]);
+  try {
+    const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=25`);
+    const data = await r.json();
+    const tracks = (data.data || []).map(t => ({
+      id: `dz_${t.id}`,
+      title: t.title,
+      artist: t.artist ? t.artist.name : 'Unknown',
+      album: t.album ? t.album.title : '',
+      duration: t.duration || 0,
+      cover: t.album ? t.album.cover_medium : null,
+      url: t.preview,
+      source: 'deezer',
+      liked: false
+    })).filter(t => t.url);
+    res.json(tracks);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/deezer/charts', async (req, res) => {
+  try {
+    const r = await fetch('https://api.deezer.com/chart/0/tracks?limit=40');
+    const data = await r.json();
+    const tracks = (data.data || []).map(t => ({
+      id: `dz_${t.id}`,
+      title: t.title,
+      artist: t.artist ? t.artist.name : 'Unknown',
+      album: t.album ? t.album.title : '',
+      duration: t.duration || 0,
+      cover: t.album ? t.album.cover_medium : null,
+      url: t.preview,
+      source: 'deezer',
+      liked: false
+    })).filter(t => t.url);
+    res.json(tracks);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));

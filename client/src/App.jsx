@@ -55,7 +55,8 @@ export default function App() {
   const [bgColor, setBgColor] = useState('#121212');
   const [vinylSpin, setVinylSpin] = useState(true);
   const [hoveredTrack, setHoveredTrack] = useState(null);
-  const [playHistory, setPlayHistory] = useState([]);
+  const [mainstreamTracks, setMainstreamTracks] = useState([]);
+  const [mainstreamLoading, setMainstreamLoading] = useState(false);
   const canvasRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
@@ -352,6 +353,17 @@ export default function App() {
         const localIds = new Set(prev.map(t => t.id));
         return [...prev, ...merged.filter(t => !localIds.has(t.id))];
       });
+      // Deezer secondary source (mainstream previews)
+      try {
+        const r = await fetch(`${API}/api/deezer/search?q=${encodeURIComponent(q)}`);
+        if (r.ok) {
+          const dz = await r.json();
+          setSearchResults(prev => {
+            const ids = new Set(prev.map(t => t.id));
+            return [...prev, ...dz.filter(t => !ids.has(t.id))];
+          });
+        }
+      } catch {}
     } catch {}
     setWorldLoading(false);
   }
@@ -374,6 +386,19 @@ export default function App() {
     setArtistLoading(true);
     byArtist(resolved).then(data => { setArtistTracks(data); setArtistLoading(false); }).catch(() => setArtistLoading(false));
   }
+
+  async function loadMainstream() {
+    setMainstreamLoading(true);
+    try {
+      const r = await fetch(`${API}/api/deezer/charts`);
+      if (r.ok) setMainstreamTracks(await r.json());
+    } catch { setMainstreamTracks([]); }
+    setMainstreamLoading(false);
+  }
+
+  useEffect(() => {
+    if (view === 'home' && mainstreamTracks.length === 0) loadMainstream();
+  }, [view]);
 
   async function loadCharts(genreId) {
     setActiveGenre(genreId);
@@ -543,6 +568,34 @@ export default function App() {
                   <button key={a} className="artist-chip" onClick={() => openArtist(a)}>{a}</button>
                 ))}
               </div>
+            </section>
+            <section className="section">
+              <h2>Мейнстрим (превью 30с)</h2>
+              {mainstreamLoading ? (
+                <div className="card-grid">
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className="track-card">
+                      <div className="card-cover skeleton skeleton-cover" />
+                      <div className="skeleton skeleton-text" style={{ marginTop: 8 }} />
+                      <div className="skeleton skeleton-text short" style={{ marginTop: 6 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="card-grid">
+                  {mainstreamTracks.map(t => (
+                    <div key={t.id} className="track-card" onClick={() => playTrack(t, mainstreamTracks)}
+                      onMouseEnter={() => setHoveredTrack(t.id)} onMouseLeave={() => setHoveredTrack(null)}>
+                      <div className="card-cover">
+                        {t.cover ? <img src={t.cover} alt="" /> : <div className="cover-ph">🎵</div>}
+                        {hoveredTrack === t.id && <button className="card-play"><Play size={18} fill="currentColor" /></button>}
+                      </div>
+                      <div className="card-title">{t.title}</div>
+                      <div className="card-artist">{t.artist} · preview</div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
             {tracks.length > 0 && (
               <section className="section">
