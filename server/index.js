@@ -246,4 +246,46 @@ app.get('/api/deezer/charts', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Jamendo proxy (CC-licensed full tracks)
+const JAMENDO_CLIENT_ID = 'fc185d27';
+app.get('/api/jamendo/search', async (req, res) => {
+  const q = req.query.q || '';
+  if (!q) return res.json([]);
+  try {
+    const r = await fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=${JAMENDO_CLIENT_ID}&format=json&limit=25&search=${encodeURIComponent(q)}&audioformat=mp32&imagesize=200`);
+    const data = await r.json();
+    const tracks = (data.results || []).map(t => ({
+      id: `jm_${t.id}`,
+      title: t.name,
+      artist: t.artist_name,
+      album: t.album_name || '',
+      duration: t.duration || 0,
+      cover: t.image || t.album_image || null,
+      url: t.audio,
+      source: 'jamendo',
+      liked: false
+    })).filter(t => t.url);
+    res.json(tracks);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.get('/api/jamendo/charts', async (req, res) => {
+  try {
+    const r = await fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=${JAMENDO_CLIENT_ID}&format=json&limit=40&order=popularity_total&audioformat=mp32&imagesize=200`);
+    const data = await r.json();
+    const tracks = (data.results || []).map(t => ({
+      id: `jm_${t.id}`,
+      title: t.name,
+      artist: t.artist_name,
+      album: t.album_name || '',
+      duration: t.duration || 0,
+      cover: t.image || t.album_image || null,
+      url: t.audio,
+      source: 'jamendo',
+      liked: false
+    })).filter(t => t.url);
+    res.json(tracks);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
