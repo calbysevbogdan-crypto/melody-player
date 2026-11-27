@@ -321,4 +321,94 @@ app.get('/api/freetouse/charts', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// MusicBrainz integration (free, no key) - Russian artists metadata
+app.get('/api/musicbrainz/artists', async (req, res) => {
+  const q = req.query.q || '';
+  const country = req.query.country || 'RU';
+  try {
+    const url = `https://musicbrainz.org/ws/2/artist/?query=${encodeURIComponent(q ? q + ' AND country:' + country : 'country:' + country)}&fmt=json&limit=30`;
+    const r = await fetch(url, { headers: { 'User-Agent': 'MelodyPlayer/1.0 (melody@example.com)' } });
+    const data = await r.json();
+    const artists = (data.artists || []).map(a => ({
+      id: a.id,
+      name: a.name,
+      country: a.country,
+      type: a.type,
+      tags: (a.tags || []).map(t => t.name),
+      score: a.score
+    }));
+    res.json(artists);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// Russian music search across all sources
+const RUSSIAN_ARTISTS = [
+  'Poshlaya Molly', 'Oxxxymiron', 'Scriptonite', 'Basta', 'Morgenstern', 'Monetochka',
+  'Klava Koka', 'ATL', 'Pharaoh', 'Face', 'Husky', 'Noggano', 'Grechka', 'Egor Kreed',
+  'Timati', 'Jah Khalib', 'Miyagi', 'Endshpil', 'Slava KPSS', 'Gone.Fludd', 'Big Baby Tape',
+  'Mayot', 'Morgenshtern', 'LSP', 'IC3PEAK', 'Little Big', 'Rammstein', 't.A.T.u'
+];
+
+app.get('/api/russian/tracks', async (req, res) => {
+  const results = [];
+  const seen = new Set();
+  // Search Audius
+  for (const artist of RUSSIAN_ARTISTS) {
+    try {
+      const r = await fetch(`https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(artist)}&limit=5&app_name=melody`, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      const data = await r.json();
+      for (const t of (data.data || [])) {
+        const id = `au_${t.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const art = t.artwork || {};
+        results.push({
+          id, title: t.title, artist: t.user ? t.user.name : artist,
+          album: '', duration: t.duration || 0,
+          cover: art['480x480'] || art['1000x1000'] || null,
+          url: `https://api.audius.co/v1/tracks/${t.id}/stream?app_name=melody`,
+          source: 'audius', liked: false
+        });
+      }
+    } catch {}
+  }
+  // Search Deezer
+  for (const artist of RUSSIAN_ARTISTS) {
+    try {
+      const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(artist)}&limit=5`);
+      const data = await r.json();
+      for (const t of (data.data || [])) {
+        const id = `dz_${t.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        results.push({
+          id, title: t.title, artist: t.artist ? t.artist.name : artist,
+          album: t.album ? t.album.title : '', duration: t.duration || 0,
+          cover: t.album ? t.album.cover_medium : null,
+          url: t.preview, source: 'deezer', liked: false
+        });
+      }
+    } catch {}
+  }
+  // Search Jamendo
+  for (const artist of RUSSIAN_ARTISTS.slice(0, 10)) {
+    try {
+      const r = await fetch(`https://api.jamendo.com/v3.0/tracks/?client_id=fc185d27&format=json&limit=5&search=${encodeURIComponent(artist)}&audioformat=mp32`);
+      const data = await r.json();
+      for (const t of (data.results || [])) {
+        const id = `jm_${t.id}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        results.push({
+          id, title: t.name, artist: t.artist_name,
+          album: t.album_name || '', duration: t.duration || 0,
+          cover: t.image || t.album_image || null,
+          url: t.audio, source: 'jamendo', liked: false
+        });
+      }
+    } catch {}
+  }
+  res.json(results);
+});
+
 app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));

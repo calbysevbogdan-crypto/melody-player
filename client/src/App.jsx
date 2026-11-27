@@ -55,8 +55,8 @@ export default function App() {
   const [bgColor, setBgColor] = useState('#121212');
   const [vinylSpin, setVinylSpin] = useState(true);
   const [hoveredTrack, setHoveredTrack] = useState(null);
-  const [freetouseTracks, setFreetouseTracks] = useState([]);
-  const [freetouseLoading, setFreetouseLoading] = useState(false);
+  const [russianTracks, setRussianTracks] = useState([]);
+  const [russianLoading, setRussianLoading] = useState(false);
   const [mainstreamTracks, setMainstreamTracks] = useState([]);
   const [mainstreamLoading, setMainstreamLoading] = useState(false);
   const canvasRef = useRef(null);
@@ -454,6 +454,19 @@ export default function App() {
     if (view === 'home' && freetouseTracks.length === 0) loadFreetouse();
   }, [view]);
 
+  async function loadRussian() {
+    setRussianLoading(true);
+    try {
+      const r = await fetch(`${API}/api/russian/tracks`);
+      if (r.ok) setRussianTracks(await r.json());
+    } catch { setRussianTracks([]); }
+    setRussianLoading(false);
+  }
+
+  useEffect(() => {
+    if (view === 'home' && russianTracks.length === 0) loadRussian();
+  }, [view]);
+
   async function loadCharts(genreId) {
     setActiveGenre(genreId);
     setWorldLoading(true);
@@ -638,6 +651,34 @@ export default function App() {
                       </div>
                       <div className="card-title">{t.title}</div>
                       <div className="card-artist">{t.artist} · preview</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="section">
+              <h2>Русская музыка</h2>
+              {russianLoading ? (
+                <div className="card-grid">
+                  {Array.from({ length: 8 }).map((_, i) => (
+                    <div key={i} className="track-card">
+                      <div className="card-cover skeleton skeleton-cover" />
+                      <div className="skeleton skeleton-text" style={{ marginTop: 8 }} />
+                      <div className="skeleton skeleton-text short" style={{ marginTop: 6 }} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="card-grid">
+                  {russianTracks.map(t => (
+                    <div key={t.id} className="track-card" onClick={() => playTrack(t, russianTracks)}
+                      onMouseEnter={() => setHoveredTrack(t.id)} onMouseLeave={() => setHoveredTrack(null)}>
+                      <div className="card-cover">
+                        {t.cover ? <img src={t.cover} alt="" /> : <div className="cover-ph">🎵</div>}
+                        {hoveredTrack === t.id && <button className="card-play"><Play size={18} fill="currentColor" /></button>}
+                      </div>
+                      <div className="card-title">{t.title}</div>
+                      <div className="card-artist">{t.artist} · {t.source}</div>
                     </div>
                   ))}
                 </div>
