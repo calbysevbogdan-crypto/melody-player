@@ -51,10 +51,15 @@ export default function App() {
   const [moodLoading, setMoodLoading] = useState(false);
   const [myWaveTracks, setMyWaveTracks] = useState([]);
   const [myWaveLoading, setMyWaveLoading] = useState(false);
+  const [playHistory, setPlayHistory] = useState([]);
   const [expandedPlayer, setExpandedPlayer] = useState(false);
   const [bgColor, setBgColor] = useState('#121212');
   const [vinylSpin, setVinylSpin] = useState(true);
   const [hoveredTrack, setHoveredTrack] = useState(null);
+  const [jamendoTracks, setJamendoTracks] = useState([]);
+  const [jamendoLoading, setJamendoLoading] = useState(false);
+  const [freetouseTracks, setFreetouseTracks] = useState([]);
+  const [freetouseLoading, setFreetouseLoading] = useState(false);
   const [russianTracks, setRussianTracks] = useState([]);
   const [russianLoading, setRussianLoading] = useState(false);
   const [mainstreamTracks, setMainstreamTracks] = useState([]);
