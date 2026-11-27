@@ -1,0 +1,12 @@
+{
+  "name": "Melody",
+  "short_name": "Melody",
+  "description": "Музыкальный плеер",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121212",
+  "theme_color": "#1db954",
+  "icons": [
+    { "src": "/vite.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

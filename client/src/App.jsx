@@ -1,0 +1,467 @@
+import { useState, useRef, useEffect, useCallback } from 'react';
+import { Home, Search, Library, Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, Upload, Plus, Trash2, Music2, ListMusic } from 'lucide-react';
+import { trending, search as audiusSearch, byGenre, GENRES as AUDIUS_GENRES } from './audius';
+import './App.css';
+
+const API = import.meta.env.VITE_API_URL || '';
+
+const GENRE_COLORS = {
+  'Electronic': '#27856a', 'Hip-Hop/Rap': '#bc5900', 'Pop': '#e91429', 'Rock': '#d84000',
+  'Alternative': '#1e3264', 'House': '#8d67ab', 'Country': '#e61e32', 'Dance': '#e8115b',
+  'Jazz': '#7358ff', 'Metal': '#535353', 'Classical': '#b3b3b3', 'Reggae': '#1db954', 'Funk': '#ff6437'
+};
+const GENRES = [
+  { id: 'Trending', name: '🔥 Тренды', color: '#1db954' },
+  ...AUDIUS_GENRES.map(g => ({ id: g, name: g, color: GENRE_COLORS[g] || '#535353' }))
+];
+
+function formatTime(s) {
+  if (!isFinite(s) || !s) return '0:00';
+  const m = Math.floor(s / 60);
+  const sec = Math.floor(s % 60);
+  return `${m}:${sec.toString().padStart(2, '0')}`;
+}
+
+export default function App() {
+  const [tracks, setTracks] = useState([]);
+  const [playlists, setPlaylists] = useState([]);
+  const [current, setCurrent] = useState(null);
+  const [queue, setQueue] = useState([]);
+  const [queueIndex, setQueueIndex] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [volume, setVolume] = useState(0.8);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeat, setRepeat] = useState(0);
+  const [view, setView] = useState('home');
+  const [activePlaylist, setActivePlaylist] = useState(null);
+  const [search, setSearch] = useState('');
+  const [searchResults, setSearchResults] = useState([]);
+  const [worldTracks, setWorldTracks] = useState([]);
+  const [worldLoading, setWorldLoading] = useState(false);
+  const [activeGenre, setActiveGenre] = useState('Trending');
+  const [uploading, setUploading] = useState(false);
+  const [hoveredTrack, setHoveredTrack] = useState(null);
+
+  const audioRef = useRef(null);
+  const queueRef = useRef([]);
+  const queueIndexRef = useRef(0);
+  const repeatRef = useRef(0);
+  const shuffleRef = useRef(false);
+
+  useEffect(() => { queueRef.current = queue; }, [queue]);
+  useEffect(() => { queueIndexRef.current = queueIndex; }, [queueIndex]);
+  useEffect(() => { repeatRef.current = repeat; }, [repeat]);
+  useEffect(() => { shuffleRef.current = shuffle; }, [shuffle]);
+
+  const fetchTracks = useCallback(async () => {
+    try {
+      const r = await fetch(`${API}/api/tracks`);
+      if (r.ok) setTracks(await r.json());
+    } catch {}
+  }, []);
+  const fetchPlaylists = useCallback(async () => {
+    try {
+      const r = await fetch(`${API}/api/playlists`);
+      if (r.ok) setPlaylists(await r.json());
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.target.tagName === 'INPUT') return;
+      if (e.code === 'Space') { e.preventDefault(); setPlaying(p => !p); }
+      else if (e.code === 'ArrowRight') { if (audioRef.current) audioRef.current.currentTime = Math.min(duration, audioRef.current.currentTime + 5); }
+      else if (e.code === 'ArrowLeft') { if (audioRef.current) audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 5); }
+      else if (e.code === 'ArrowUp') { setVolume(v => Math.min(1, v + 0.05)); }
+      else if (e.code === 'ArrowDown') { setVolume(v => Math.max(0, v - 0.05)); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [duration]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    a.volume = volume;
+  }, [volume]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    const onTime = () => setProgress(a.currentTime);
+    const onDur = () => setDuration(a.duration || 0);
+    const onEnd = () => handleEnded();
+    a.addEventListener('timeupdate', onTime);
+    a.addEventListener('loadedmetadata', onDur);
+    a.addEventListener('ended', onEnd);
+    return () => {
+      a.removeEventListener('timeupdate', onTime);
+      a.removeEventListener('loadedmetadata', onDur);
+      a.removeEventListener('ended', onEnd);
+    };
+  }, [current]);
+
+  useEffect(() => {
+    if (current && audioRef.current) {
+      audioRef.current.src = current.url.startsWith('http') ? current.url : `${API}${current.url}`;
+      audioRef.current.play().catch(() => {});
+    }
+  }, [current]);
+
+  useEffect(() => {
+    const a = audioRef.current;
+    if (!a) return;
+    if (playing) a.play().catch(() => {}); else a.pause();
+  }, [playing]);
+
+  function handleEnded() {
+    if (repeatRef.current === 2) {
+      audioRef.current.currentTime = 0;
+      audioRef.current.play();
+      return;
+    }
+    nextTrack();
+  }
+
+  function nextTrack() {
+    const q = queueRef.current;
+    if (!q.length) return;
+    let ni;
+    if (shuffleRef.current) {
+      ni = Math.floor(Math.random() * q.length);
+    } else {
+      ni = queueIndexRef.current + 1;
+      if (ni >= q.length) {
+        if (repeatRef.current === 1) ni = 0; else { setPlaying(false); return; }
+      }
+    }
+    setQueueIndex(ni);
+    setCurrent(q[ni]);
+  }
+
+  function prevTrack() {
+    const q = queueRef.current;
+    if (!q.length) return;
+    if (audioRef.current && audioRef.current.currentTime > 3) {
+      audioRef.current.currentTime = 0;
+      return;
+    }
+    let ni = queueIndexRef.current - 1;
+    if (ni < 0) ni = q.length - 1;
+    setQueueIndex(ni);
+    setCurrent(q[ni]);
+  }
+
+  function playTrack(track, list) {
+    const q = list || tracks;
+    const idx = q.findIndex(t => t.id === track.id);
+    setQueue(q);
+    setQueueIndex(idx >= 0 ? idx : 0);
+    setCurrent(track);
+    setPlaying(true);
+  }
+
+  function toggleLike(track) {
+    const newLiked = !track.liked;
+    if (track.source === 'deezer') {
+      setTracks(ts => ts.map(t => t.id === track.id ? { ...t, liked: newLiked } : t));
+      setWorldTracks(ts => ts.map(t => t.id === track.id ? { ...t, liked: newLiked } : t));
+      setSearchResults(ts => ts.map(t => t.id === track.id ? { ...t, liked: newLiked } : t));
+      return;
+    }
+    fetch(`${API}/api/tracks/${track.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ liked: newLiked })
+    }).then(() => {
+      setTracks(ts => ts.map(t => t.id === track.id ? { ...t, liked: newLiked } : t));
+      fetchPlaylists();
+    });
+  }
+
+  async function uploadFiles(files) {
+    setUploading(true);
+    for (const f of files) {
+      const fd = new FormData();
+      fd.append('file', f);
+      await fetch(`${API}/api/tracks`, { method: 'POST', body: fd });
+    }
+    await fetchTracks();
+    setUploading(false);
+  }
+
+  async function deleteTrack(id) {
+    await fetch(`${API}/api/tracks/${id}`, { method: 'DELETE' });
+    fetchTracks(); fetchPlaylists();
+    if (current && current.id === id) { setCurrent(null); setPlaying(false); }
+  }
+
+  async function doSearch(q) {
+    setSearch(q);
+    if (!q.trim()) { setSearchResults([]); return; }
+    const local = tracks.filter(t =>
+      t.title.toLowerCase().includes(q.toLowerCase()) ||
+      t.artist.toLowerCase().includes(q.toLowerCase()) ||
+      (t.album || '').toLowerCase().includes(q.toLowerCase()));
+    setSearchResults(local);
+    setWorldLoading(true);
+    try {
+      const data = await audiusSearch(q);
+      setSearchResults(prev => [...prev, ...data]);
+    } catch {}
+    setWorldLoading(false);
+  }
+
+  async function loadCharts(genreId) {
+    setActiveGenre(genreId);
+    setWorldLoading(true);
+    try {
+      let data;
+      if (genreId === 'Trending') data = await trending();
+      else data = await byGenre(genreId);
+      setWorldTracks(data);
+    } catch { setWorldTracks([]); }
+    setWorldLoading(false);
+  }
+
+  useEffect(() => {
+    if (view === 'home' && worldTracks.length === 0) loadCharts('Trending');
+  }, [view]);
+
+  const likedTracks = [...tracks.filter(t => t.liked), ...worldTracks.filter(t => t.liked)];
+
+  const activePl = playlists.find(p => p.id === activePlaylist);
+  const playlistTracks = activePl ? activePl.tracks : [];
+
+  let displayTracks = tracks;
+  let title = 'Главная';
+  if (view === 'search') { displayTracks = searchResults; title = 'Поиск'; }
+  else if (view === 'library') { displayTracks = tracks; title = 'Моя библиотека'; }
+  else if (view === 'liked') { displayTracks = likedTracks; title = 'Избранное'; }
+  else if (view === 'playlist') { displayTracks = playlistTracks; title = activePl ? activePl.name : 'Плейлист'; }
+
+  return (
+    <div className="app">
+      <audio ref={audioRef} />
+      <aside className="sidebar">
+        <div className="logo"><Music2 size={24} /> Melody</div>
+        <nav>
+          <button className={view === 'home' ? 'active' : ''} onClick={() => setView('home')}><Home size={18} /> Главная</button>
+          <button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSearch(''); setSearchResults([]); }}><Search size={18} /> Поиск</button>
+          <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}><Library size={18} /> Библиотека</button>
+          <button className={view === 'liked' ? 'active' : ''} onClick={() => setView('liked')}><Heart size={18} /> Избранное</button>
+        </nav>
+        <div className="pl-header">
+          <span>Плейлисты</span>
+          <button onClick={async () => {
+            const name = prompt('Название плейлиста');
+            if (name) { await fetch(`${API}/api/playlists`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) }); fetchPlaylists(); }
+          }}>+</button>
+        </div>
+        <div className="pl-list">
+          {playlists.filter(p => p.id !== 'favorites').map(p => (
+            <button key={p.id} className={activePlaylist === p.id ? 'active' : ''} onClick={() => { setActivePlaylist(p.id); setView('playlist'); }}>
+              {p.name}
+            </button>
+          ))}
+        </div>
+        <label className="upload-btn">
+          {uploading ? 'Загрузка...' : <><Upload size={16} /> Добавить треки</>}
+          <input type="file" accept="audio/*" multiple hidden onChange={e => uploadFiles(Array.from(e.target.files))} />
+        </label>
+      </aside>
+
+      <main className="main">
+        <div key={view} className="view-content">
+        {view === 'home' && (
+          <>
+            <header className="hero">
+              <h1>Добро пожаловать в Melody</h1>
+              <p>Миллионы треков со всего мира — слушай бесплатно</p>
+            </header>
+            {worldTracks.length > 0 && (
+              <section className="featured">
+                <div className="featured-cover">
+                  {worldTracks[0].cover ? <img src={worldTracks[0].cover} alt="" /> : <div className="cover-ph">🎵</div>}
+                </div>
+                <div className="featured-info">
+                  <div className="featured-label">СЕЙЧАС В ТРЕНДЕ</div>
+                  <h2 className="featured-title">{worldTracks[0].title}</h2>
+                  <div className="featured-artist">{worldTracks[0].artist}</div>
+                  <button className="featured-btn" onClick={() => playTrack(worldTracks[0], worldTracks)}><Play size={18} fill="currentColor" /> Слушать</button>
+                </div>
+              </section>
+            )}
+            <section className="section">
+              <h2>Жанры</h2>
+              <div className="genre-grid">
+                {GENRES.map(g => (
+                  <button key={g.id} className={`genre-card ${activeGenre === g.id ? 'active' : ''}`}
+                    style={{ background: `linear-gradient(135deg, ${g.color}, #121212)` }}
+                    onClick={() => loadCharts(g.id)}>
+                    {g.name}
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section className="section">
+              <h2>{GENRES.find(g => g.id === activeGenre)?.name || 'Чарты'}</h2>
+              {worldLoading ? <div className="loading">Загрузка...</div> :
+                <div className="card-grid">
+                  {worldTracks.map(t => (
+                    <div key={t.id} className="track-card" onClick={() => playTrack(t, worldTracks)}
+                      onMouseEnter={() => setHoveredTrack(t.id)} onMouseLeave={() => setHoveredTrack(null)}>
+                      <div className="card-cover">
+                        {t.cover ? <img src={t.cover} alt="" /> : <div className="cover-ph">🎵</div>}
+                        {hoveredTrack === t.id && <button className="card-play"><Play size={18} fill="currentColor" /></button>}
+                      </div>
+                      <div className="card-title">{t.title}</div>
+                      <div className="card-artist">{t.artist}</div>
+                    </div>
+                  ))}
+                </div>}
+            </section>
+            {tracks.length > 0 && (
+              <section className="section">
+                <h2>Моя библиотека</h2>
+                <div className="track-list">
+                  {tracks.slice(0, 10).map((t, i) => (
+                    <TrackRow key={t.id} t={t} i={i} current={current} playTrack={playTrack} list={tracks}
+                      toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                  ))}
+                </div>
+              </section>
+            )}
+          </>
+        )}
+
+        {view === 'search' && (
+          <>
+            <header className="topbar">
+              <input className="search-input" placeholder="Поиск треков, исполнителей, альбомов..." value={search}
+                onChange={e => doSearch(e.target.value)} autoFocus />
+            </header>
+            {worldLoading && <div className="loading">Ищем по всему миру...</div>}
+            {searchResults.length > 0 && (
+              <div className="track-list">
+                {searchResults.map((t, i) => (
+                  <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={searchResults}
+                    toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                ))}
+              </div>
+            )}
+            {search && searchResults.length === 0 && !worldLoading && <div className="empty">Ничего не найдено</div>}
+            {!search && <div className="empty">Введите запрос для поиска по миллионам треков</div>}
+          </>
+        )}
+
+        {view === 'library' && (
+          <>
+            <header className="topbar"><h1>Моя библиотека</h1></header>
+            <div className="track-list">
+              {tracks.length === 0 && <div className="empty">Нет загруженных треков. Добавьте аудиофайлы.</div>}
+              {tracks.map((t, i) => (
+                <TrackRow key={t.id} t={t} i={i} current={current} playTrack={playTrack} list={tracks}
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+              ))}
+            </div>
+          </>
+        )}
+
+        {view === 'liked' && (
+          <>
+            <header className="topbar"><h1>❤️ Избранное</h1></header>
+            <div className="track-list">
+              {likedTracks.length === 0 && <div className="empty">Пока ничего не добавлено в избранное</div>}
+              {likedTracks.map((t, i) => (
+                <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={likedTracks}
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+              ))}
+            </div>
+          </>
+        )}
+
+        {view === 'playlist' && (
+          <>
+            <header className="topbar"><h1>{activePl ? activePl.name : 'Плейлист'}</h1></header>
+            <div className="track-list">
+              {playlistTracks.length === 0 && <div className="empty">Плейлист пуст</div>}
+              {playlistTracks.map((t, i) => (
+                <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={playlistTracks}
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+              ))}
+            </div>
+          </>
+        )}
+        </div>
+      </main>
+
+      <footer className="player">
+        <div className="player-left">
+          {current ? (
+            <>
+              <div className="player-cover">
+                {current.cover ? <img src={current.cover} alt="" /> : <div className="cover-ph">🎵</div>}
+              </div>
+              <div className="player-info">
+                <div className="player-title">{current.title}</div>
+                <div className="player-artist">{current.artist}</div>
+              </div>
+              <button className={`like-btn ${current.liked ? 'liked' : ''}`} onClick={() => toggleLike(current)}><Heart size={18} fill={current.liked ? 'currentColor' : 'none'} /></button>
+            </>
+          ) : <div className="player-empty">Ничего не играет</div>}
+        </div>
+        <div className="player-center">
+          <div className="controls">
+            <button className={shuffle ? 'active' : ''} onClick={() => setShuffle(s => !s)} title="Перемешать"><Shuffle size={18} /></button>
+            <button onClick={prevTrack} title="Предыдущий"><SkipBack size={20} /></button>
+            <button className="play-btn" onClick={() => setPlaying(p => !p)}>{playing ? <Pause size={18} /> : <Play size={18} />}</button>
+            <button onClick={nextTrack} title="Следующий"><SkipForward size={20} /></button>
+            <button className={repeat ? 'active' : ''} onClick={() => setRepeat(r => (r + 1) % 3)} title="Повтор">{repeat === 2 ? <Repeat1 size={18} /> : <Repeat size={18} />}</button>
+          </div>
+          <div className="progress">
+            <span>{formatTime(progress)}</span>
+            <input type="range" min="0" max={duration || 0} step="0.1" value={progress}
+              onChange={e => { audioRef.current.currentTime = parseFloat(e.target.value); setProgress(parseFloat(e.target.value)); }} />
+            <span>{formatTime(duration)}</span>
+          </div>
+        </div>
+        <div className="player-right">
+          <Volume2 size={18} />
+          <input type="range" min="0" max="1" step="0.01" value={volume} onChange={e => setVolume(parseFloat(e.target.value))} />
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function TrackRow({ t, i, current, playTrack, list, toggleLike, deleteTrack, playlists, fetchPlaylists, API }) {
+  const isPlaying = current && current.id === t.id;
+  return (
+    <div className={`track-row ${isPlaying ? 'playing' : ''}`} onClick={() => playTrack(t, list)}>
+      <div className="track-num">{isPlaying && false ? '♫' : i + 1}</div>
+      <div className="track-cover">
+        {t.cover ? <img src={t.cover} alt="" loading="lazy" /> : <div className="cover-ph">🎵</div>}
+      </div>
+      <div className="track-info">
+        <div className="track-title">{t.title}</div>
+        <div className="track-artist">{t.artist}</div>
+      </div>
+      <div className="track-album">{t.album}</div>
+      <div className="track-dur">{formatTime(t.duration)}</div>
+      <div className="track-actions" onClick={e => e.stopPropagation()}>
+                <button onClick={() => toggleLike(t)} className={t.liked ? 'liked' : ''}><Heart size={16} fill={t.liked ? 'currentColor' : 'none'} /></button>
+        {t.source !== 'deezer' && (
+          <>
+            <button onClick={() => {
+              const pl = playlists.find(x => x.id !== 'favorites');
+              if (pl) { fetch(`${API}/api/playlists/${pl.id}/tracks`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trackId: t.id }) }).then(fetchPlaylists); }
+            }} title="В плейлист"><Plus size={16} /></button>
+            <button onClick={() => deleteTrack(t.id)} title="Удалить"><Trash2 size={16} /></button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
