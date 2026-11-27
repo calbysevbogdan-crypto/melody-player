@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Home, Search, Library, Heart, Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Volume2, Upload, Plus, Trash2, Music2, ListMusic } from 'lucide-react';
-import { trending, search as audiusSearch, byGenre, GENRES as AUDIUS_GENRES } from './audius';
+import { trending, search as audiusSearch, byGenre, byArtist, GENRES as AUDIUS_GENRES } from './audius';
+import { resolveArtistQuery } from './translit';
 import './App.css';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -42,7 +43,15 @@ export default function App() {
   const [worldLoading, setWorldLoading] = useState(false);
   const [activeGenre, setActiveGenre] = useState('Trending');
   const [uploading, setUploading] = useState(false);
-  const [hoveredTrack, setHoveredTrack] = useState(null);
+  const [artistName, setArtistName] = useState(null);
+  const [artistTracks, setArtistTracks] = useState([]);
+  const [artistLoading, setArtistLoading] = useState(false);
+  const [mood, setMood] = useState(null);
+  const [moodTracks, setMoodTracks] = useState([]);
+  const [moodLoading, setMoodLoading] = useState(false);
+  const [myWaveTracks, setMyWaveTracks] = useState([]);
+  const [myWaveLoading, setMyWaveLoading] = useState(false);
+  const [playHistory, setPlayHistory] = useState([]);
 
   const audioRef = useRef(null);
   const queueRef = useRef([]);
@@ -161,6 +170,10 @@ export default function App() {
     setQueueIndex(idx >= 0 ? idx : 0);
     setCurrent(track);
     setPlaying(true);
+    setPlayHistory(h => {
+      const filtered = h.filter(t => t.id !== track.id);
+      return [track, ...filtered].slice(0, 50);
+    });
   }
 
   function toggleLike(track) {
@@ -199,7 +212,8 @@ export default function App() {
 
   async function doSearch(q) {
     setSearch(q);
-    if (!q.trim()) { setSearchResults([]); return; }
+    if (!q.trim()) { setSearchResults([]); setArtistName(null); return; }
+    const resolved = resolveArtistQuery(q);
     const local = tracks.filter(t =>
       t.title.toLowerCase().includes(q.toLowerCase()) ||
       t.artist.toLowerCase().includes(q.toLowerCase()) ||
@@ -207,10 +221,49 @@ export default function App() {
     setSearchResults(local);
     setWorldLoading(true);
     try {
+      // If resolved to a known artist, fetch their tracks
+      if (resolved && resolved !== q) {
+        setArtistName(resolved);
+        setArtistLoading(true);
+        const atracks = await byArtist(resolved);
+        setArtistTracks(atracks);
+        setArtistLoading(false);
+      } else {
+        setArtistName(null);
+        setArtistTracks([]);
+      }
       const data = await audiusSearch(q);
-      setSearchResults(prev => [...prev, ...data]);
+      // also search by resolved name
+      let data2 = [];
+      if (resolved && resolved !== q) {
+        data2 = await audiusSearch(resolved);
+      }
+      const merged = [...data, ...data2].filter((t, i, arr) => arr.findIndex(x => x.id === t.id) === i);
+      setSearchResults(prev => {
+        const localIds = new Set(prev.map(t => t.id));
+        return [...prev, ...merged.filter(t => !localIds.has(t.id))];
+      });
     } catch {}
     setWorldLoading(false);
+  }
+
+  const MOODS = [
+    { id: 'happy', label: '😊 Счастливый', query: 'happy upbeat' },
+    { id: 'sad', label: '😢 Грустный', query: 'sad melancholic' },
+    { id: 'energetic', label: '⚡ Энергичный', query: 'energetic dance' },
+    { id: 'chill', label: '😌 Спокойный', query: 'chill ambient' },
+    { id: 'romantic', label: '❤️ Романтичный', query: 'romantic love' },
+    { id: 'angry', label: '😡 Злой', query: 'aggressive rock' },
+    { id: 'focus', label: '🎯 Фокус', query: 'focus instrumental' },
+    { id: 'party', label: '🎉 Вечеринка', query: 'party club' },
+  ];
+
+  function openArtist(name) {
+    const resolved = resolveArtistQuery(name);
+    setArtistName(resolved);
+    setView('artist');
+    setArtistLoading(true);
+    byArtist(resolved).then(data => { setArtistTracks(data); setArtistLoading(false); }).catch(() => setArtistLoading(false));
   }
 
   async function loadCharts(genreId) {
@@ -223,6 +276,46 @@ export default function App() {
       setWorldTracks(data);
     } catch { setWorldTracks([]); }
     setWorldLoading(false);
+  }
+
+  async function loadMood(m) {
+    setMood(m);
+    setMoodLoading(true);
+    try {
+      const data = await audiusSearch(m.query);
+      setMoodTracks(data);
+    } catch { setMoodTracks([]); }
+    setMoodLoading(false);
+  }
+
+  async function loadMyWave() {
+    setMyWaveLoading(true);
+    try {
+      // Build seed from liked + play history
+      const seeds = [...tracks.filter(t => t.liked), ...playHistory].slice(0, 8);
+      const artists = [...new Set(seeds.map(t => t.artist).filter(Boolean))];
+      const genres = [...new Set(seeds.map(t => t.genre).filter(Boolean))];
+      let collected = [];
+      // search by top artists
+      for (const a of artists.slice(0, 4)) {
+        try { collected = collected.concat(await audiusSearch(a)); } catch {}
+      }
+      // search by genres
+      for (const g of genres.slice(0, 3)) {
+        try { collected = collected.concat(await byGenre(g)); } catch {}
+      }
+      // fallback trending if empty
+      if (collected.length < 10) {
+        try { collected = collected.concat(await trending()); } catch {}
+      }
+      // dedupe and exclude already played recently
+      const seen = new Set(playHistory.map(t => t.id));
+      const unique = collected.filter((t, i, arr) => arr.findIndex(x => x.id === t.id) === i && !seen.has(t.id));
+      // shuffle
+      const shuffled = unique.sort(() => Math.random() - 0.5);
+      setMyWaveTracks(shuffled.slice(0, 40));
+    } catch { setMyWaveTracks([]); }
+    setMyWaveLoading(false);
   }
 
   useEffect(() => {
@@ -248,7 +341,9 @@ export default function App() {
         <div className="logo"><Music2 size={24} /> Melody</div>
         <nav>
           <button className={view === 'home' ? 'active' : ''} onClick={() => setView('home')}><Home size={18} /> Главная</button>
-          <button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSearch(''); setSearchResults([]); }}><Search size={18} /> Поиск</button>
+          <button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSearch(''); setSearchResults([]); setArtistName(null); }}><Search size={18} /> Поиск</button>
+          <button className={view === 'mywave' ? 'active' : ''} onClick={() => { setView('mywave'); if (myWaveTracks.length === 0) loadMyWave(); }}><ListMusic size={18} /> Моя волна</button>
+          <button className={view === 'mood' ? 'active' : ''} onClick={() => setView('mood')}><Heart size={18} /> Настроение</button>
           <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}><Library size={18} /> Библиотека</button>
           <button className={view === 'liked' ? 'active' : ''} onClick={() => setView('liked')}><Heart size={18} /> Избранное</button>
         </nav>
@@ -322,13 +417,20 @@ export default function App() {
                   ))}
                 </div>}
             </section>
+            <section className="section">
+              <h2>Популярные артисты</h2>
+              <div className="artist-chips">
+                {['Poshlaya Molly', 'Oxxxymiron', 'Scriptonite', 'Basta', 'Morgenstern', 'Monetochka', 'Klava Koka', 'ATL', 'Pharaoh', 'Face'].map(a => (
+                  <button key={a} className="artist-chip" onClick={() => openArtist(a)}>{a}</button>
+                ))}
+              </div>
+            </section>
             {tracks.length > 0 && (
               <section className="section">
-                <h2>Моя библиотека</h2>
                 <div className="track-list">
                   {tracks.slice(0, 10).map((t, i) => (
                     <TrackRow key={t.id} t={t} i={i} current={current} playTrack={playTrack} list={tracks}
-                      toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                      toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
                   ))}
                 </div>
               </section>
@@ -347,12 +449,64 @@ export default function App() {
               <div className="track-list">
                 {searchResults.map((t, i) => (
                   <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={searchResults}
-                    toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                    toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
                 ))}
               </div>
             )}
             {search && searchResults.length === 0 && !worldLoading && <div className="empty">Ничего не найдено</div>}
             {!search && <div className="empty">Введите запрос для поиска по миллионам треков</div>}
+          </>
+        )}
+
+        {view === 'mywave' && (
+          <>
+            <header className="topbar"><h1>🎧 Моя волна</h1></header>
+            <p className="view-desc">Персональный поток, подобранный под ваши вкусы</p>
+            {myWaveLoading ? <div className="loading">Собираем вашу волну...</div> :
+              myWaveTracks.length === 0 ? <div className="empty">Послушайте и лайкните несколько треков, чтобы волна заработала</div> :
+              <div className="track-list">
+                {myWaveTracks.map((t, i) => (
+                  <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={myWaveTracks}
+                    toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
+                ))}
+              </div>}
+            <button className="refresh-btn" onClick={loadMyWave}>🔄 Обновить волну</button>
+          </>
+        )}
+
+        {view === 'mood' && (
+          <>
+            <header className="topbar"><h1>Настроение</h1></header>
+            <div className="mood-grid">
+              {MOODS.map(m => (
+                <button key={m.id} className={`mood-card ${mood && mood.id === m.id ? 'active' : ''}`} onClick={() => loadMood(m)}>
+                  {m.label}
+                </button>
+              ))}
+            </div>
+            {moodLoading ? <div className="loading">Подбираем музыку...</div> :
+              moodTracks.length > 0 && (
+                <div className="track-list">
+                  {moodTracks.map((t, i) => (
+                    <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={moodTracks}
+                      toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
+                  ))}
+                </div>
+              )}
+          </>
+        )}
+
+        {view === 'artist' && (
+          <>
+            <header className="topbar"><h1>{artistName || 'Артист'}</h1></header>
+            {artistLoading ? <div className="loading">Загрузка...</div> :
+              artistTracks.length === 0 ? <div className="empty">Треки не найдены</div> :
+              <div className="track-list">
+                {artistTracks.map((t, i) => (
+                  <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={artistTracks}
+                    toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
+                ))}
+              </div>}
           </>
         )}
 
@@ -363,7 +517,7 @@ export default function App() {
               {tracks.length === 0 && <div className="empty">Нет загруженных треков. Добавьте аудиофайлы.</div>}
               {tracks.map((t, i) => (
                 <TrackRow key={t.id} t={t} i={i} current={current} playTrack={playTrack} list={tracks}
-                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
               ))}
             </div>
           </>
@@ -376,7 +530,7 @@ export default function App() {
               {likedTracks.length === 0 && <div className="empty">Пока ничего не добавлено в избранное</div>}
               {likedTracks.map((t, i) => (
                 <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={likedTracks}
-                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
               ))}
             </div>
           </>
@@ -389,7 +543,7 @@ export default function App() {
               {playlistTracks.length === 0 && <div className="empty">Плейлист пуст</div>}
               {playlistTracks.map((t, i) => (
                 <TrackRow key={t.id + i} t={t} i={i} current={current} playTrack={playTrack} list={playlistTracks}
-                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} API={API} />
+                  toggleLike={toggleLike} deleteTrack={deleteTrack} playlists={playlists} fetchPlaylists={fetchPlaylists} openArtist={openArtist} />
               ))}
             </div>
           </>
@@ -432,11 +586,18 @@ export default function App() {
           <input type="range" min="0" max="1" step="0.01" value={volume} onChange={e => setVolume(parseFloat(e.target.value))} />
         </div>
       </footer>
+      <nav className="mobile-nav">
+        <button className={view === 'home' ? 'active' : ''} onClick={() => setView('home')}><Home size={20} /><span>Главная</span></button>
+        <button className={view === 'search' ? 'active' : ''} onClick={() => { setView('search'); setSearch(''); setSearchResults([]); setArtistName(null); }}><Search size={20} /><span>Поиск</span></button>
+        <button className={view === 'mywave' ? 'active' : ''} onClick={() => { setView('mywave'); if (myWaveTracks.length === 0) loadMyWave(); }}><ListMusic size={20} /><span>Волна</span></button>
+        <button className={view === 'mood' ? 'active' : ''} onClick={() => setView('mood')}><Heart size={20} /><span>Настр.</span></button>
+        <button className={view === 'library' ? 'active' : ''} onClick={() => setView('library')}><Library size={20} /><span>Библ.</span></button>
+      </nav>
     </div>
   );
 }
 
-function TrackRow({ t, i, current, playTrack, list, toggleLike, deleteTrack, playlists, fetchPlaylists, API }) {
+function TrackRow({ t, i, current, playTrack, list, toggleLike, deleteTrack, playlists, fetchPlaylists, API, openArtist }) {
   const isPlaying = current && current.id === t.id;
   return (
     <div className={`track-row ${isPlaying ? 'playing' : ''}`} onClick={() => playTrack(t, list)}>
@@ -446,7 +607,7 @@ function TrackRow({ t, i, current, playTrack, list, toggleLike, deleteTrack, pla
       </div>
       <div className="track-info">
         <div className="track-title">{t.title}</div>
-        <div className="track-artist">{t.artist}</div>
+        <div className="track-artist artist-link" onClick={e => { e.stopPropagation(); if (openArtist) openArtist(t.artist); }}>{t.artist}</div>
       </div>
       <div className="track-album">{t.album}</div>
       <div className="track-dur">{formatTime(t.duration)}</div>
