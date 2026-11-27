@@ -54,6 +54,8 @@ export default function App() {
   const [expandedPlayer, setExpandedPlayer] = useState(false);
   const [bgColor, setBgColor] = useState('#121212');
   const [vinylSpin, setVinylSpin] = useState(true);
+  const [hoveredTrack, setHoveredTrack] = useState(null);
+  const [playHistory, setPlayHistory] = useState([]);
   const canvasRef = useRef(null);
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
